@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>徐州生活 V5.9 · 像素分隔带</title>
+<style>
+html { color-scheme: light; }
+body { margin: 0; padding: 16px 12px; box-sizing: border-box; background: #faf8f0; }
+#v59 { width: 100%; max-width: 824px; margin: 0 auto; box-sizing: border-box; }
+</style>
+</head>
+<body>
+<div id="v59" style="background:#f5efd6;color:#414b3c;padding:12px;border-radius:10px;font:14px system-ui">
+<style>#v59 button{background:#fff6df;border:1px solid #657064;border-radius:5px;padding:10px;color:#414b3c;font-weight:600}#v59 button.on{background:#efb34e}#v59 .bar{display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin:10px 0}#v59 button:disabled{opacity:.4}</style>
+<div style="display:flex;justify-content:space-between;margin-bottom:10px"><b style="font-size:22px">徐州生活</b><span id="label">共创地图</span></div>
+<canvas width="800" height="560" style="width:100%;display:block;touch-action:none;border-radius:5px;background:#e4cb98"></canvas>
+<div id="mapui"><div class="bar"><button data-mode="single" class="on">单选</button><button data-mode="add">增选</button><button data-mode="sub">减选</button><button id="clear">取消选择</button></div><button id="enter" style="width:100%;background:#efb34e">进入编辑器</button></div>
+<div id="editui" style="display:none">
+<div class="bar"><button id="back">返回地图</button><button id="save">保存作品</button><button id="undo">撤销</button></div>
+<div class="bar"><button data-tool="select" class="on">选择</button><button data-tool="paint">铅笔</button><button data-tool="erase">橡皮</button></div>
+<div id="selui"><div class="bar"><button data-method="stroke" class="on">滑选</button><button data-method="rect">框选</button><button data-method="face">整面</button></div><div class="bar"><button id="pull">＋ 拉取</button><button id="push">－ 推入</button><button id="reset">取消选择</button></div></div>
+<div id="paintui" style="display:none"><div class="bar"><button data-paint="stroke" class="on">自由绘制</button><button data-paint="rect">框选上色</button><button id="fill">填充选区</button></div><div class="bar"><input id="color" type="color" value="#72a28c" style="width:60px;height:42px"><div id="palette" class="bar"></div></div><div class="bar"><span>笔刷</span><button data-brush="1" class="on">1×1</button><button data-brush="2">2×2</button><button data-brush="4">4×4</button></div></div>
+<div class="bar"><span>周边亮度</span><input id="light" type="range" min="15" max="100" value="45"></div>
+</div><div id="info" style="font-size:12px;margin-top:10px"></div>
+</div>
+<script>
+(()=>{
+const r=document.getElementById('v59'),$=s=>r.querySelector(s),c=$('canvas'),g=c.getContext('2d');
+const original=[[[202,56],[330,127],[290,199],[164,129]],[[330,127],[460,199],[421,271],[290,199]],[[460,199],[579,265],[539,336],[421,271]],[[164,129],[290,199],[250,271],[124,201]],[[290,199],[421,271],[374,353],[250,271]],[[421,271],[539,336],[488,431],[419,408],[374,353]],[[124,201],[181,233],[180,273],[137,303],[87,264]],[[181,233],[250,271],[374,353],[310,372],[216,356],[137,303],[180,273]],[[374,353],[419,408],[488,431],[459,482],[310,372]]];
+const roads=[[[100,-30],[750,320]],[[-30,246],[520,560]],[[205,-30],[-30,420]],[[740,24],[444,550]]];
+function tr(q){let x=q[0]-202,y=q[1]-56;return[(x*.874+y*.486)/6,(-x*.486+y*.874)/6]}
+const plots=original.map(a=>a.map(tr));
+function inside(q,a){let b=false;for(let i=0,j=a.length-1;i<a.length;j=i++)if((a[i][1]>q[1])!=(a[j][1]>q[1])&&q[0]<(a[j][0]-a[i][0])*(q[1]-a[i][1])/(a[j][1]-a[i][1])+a[i][0])b=!b;return b}
+function rawParcel(x,y){return plots.findIndex(a=>inside([x+.5,y+.5],a))+1}
+const ground=[],terrain=new Map(),key=(x,y)=>`${x},${y}`;
+for(let x=-2;x<76;x++)for(let y=-2;y<50;y++){let id=rawParcel(x,y);if(!id)continue;let divider=[[1,0],[-1,0],[0,1],[0,-1]].some(([a,b])=>{let other=rawParcel(x+a,y+b);return other>0&&other<id});let t={x,y,id:divider?0:id,divider};ground.push(t);terrain.set(key(x,y),t)}
+function parcel(x,y){return terrain.get(key(x,y))?.id||0}
+const k=(x,y,z)=>`${x},${y},${z}`,fid=(x,y,z,n)=>k(x,y,z)+','+n,norm={T:[0,0,1],X:[1,0,0],Y:[0,1,0]};
+let chosen=new Set(),selected=new Set(),vox=new Map(),colors=new Map(),savedV=new Map(),savedC=new Map(),history=[],faces=[],index=new Map(),preview=new Set(),editing=false,mode='single',tool='select',method='stroke',paint='stroke',brush=1,zoom=1,ox=0,oy=0,stroke=null,lock=null;
+function p(x,y,z=0){return[335+ox+(x-y)*6*zoom,75+oy+(x+y)*3*zoom-z*9*zoom]}
+function poly(a,col,line,w=1){g.beginPath();a.forEach((q,i)=>i?g.lineTo(...q):g.moveTo(...q));g.closePath();if(col){g.fillStyle=col;g.fill()}if(line){g.strokeStyle=line;g.lineWidth=w;g.stroke()}}
+function line(a,col,w,dash=[]){g.beginPath();a.forEach((q,i)=>i?g.lineTo(...q):g.moveTo(...q));g.strokeStyle=col;g.lineWidth=w*zoom;g.setLineDash(dash.map(v=>v*zoom));g.stroke();g.setLineDash([])}
+function shade(col,f){let n=parseInt(col.slice(1),16);return `rgb(${[n>>16&255,n>>8&255,n&255].map(v=>Math.min(255,Math.round(v*f))).join(',')})`}
+function noise(x,y,z=0){let a=Math.sin(x*127.1+y*311.7+z*91.3)*43758.5453;return a-Math.floor(a)}
+function allowed(x,y){return chosen.has(parcel(x,y))}
+function face(x,y,z,n,col){let a=n==='T'?[p(x,y,z),p(x+1,y,z),p(x+1,y+1,z),p(x,y+1,z)]:n==='X'?[p(x+1,y,z-1),p(x+1,y+1,z-1),p(x+1,y+1,z),p(x+1,y,z)]:[p(x,y+1,z-1),p(x+1,y+1,z-1),p(x+1,y+1,z),p(x,y+1,z)],id=fid(x,y,z,n),f={x,y,z,n,id,a};faces.push(f);index.set(id,f);let active=selected.has(id),base=preview.has(id)?$('#color').value:colors.get(id)||col,light=(n==='T'?1:n==='X'?.69:.84)*(editing&&!allowed(x,y)?+$('#light').value/100:1),texture=.965+noise(x,y,z)*.07;poly(a,active&&tool==='select'?'#efb34e':shade(base,light*texture),active?'#fff1bb':shade(base,light*.91),active?1.2:Math.min(.9,.45*zoom))}
+function draw(){faces=[];index=new Map();g.fillStyle=editing?'#454c43':'#e4cb98';g.fillRect(0,0,800,560);
+const path=a=>a.map(q=>p(...tr(q)));
+g.save();if(editing)g.globalAlpha=+$('#light').value/100;
+poly(path([[-200,-200],[950,-200],[950,750],[-200,750]]),'#e4cb98');
+line(path([[226,-25],[750,275]]),'#60b4be',42);
+for(let a of roads)line(path(a),'#fff0c9',47);
+for(let a of roads){line(path(a),'#777f79',32);line(path(a),'#f9e9bb',1.6,[10,9])}
+g.restore();
+for(let x=-80;x<150;x++)for(let y=-80;y<130;y++){let a=p(x,y);if(a[0]<-20*zoom||a[0]>800+20*zoom||a[1]<-20*zoom||a[1]>560+20*zoom)continue;let n=noise(x,y);poly([a,p(x+1,y),p(x+1,y+1),p(x,y+1)],n>.5?`rgba(255,255,230,${(n-.5)*.12})`:`rgba(45,52,42,${(.5-n)*.12})`,'rgba(60,65,45,.065)',.4)}
+plots.forEach((a,i)=>poly(a.map(q=>p(...q)),editing&&!chosen.has(i+1)?shade('#e5b96f',+$('#light').value/100):!editing&&chosen.has(i+1)?'#efad43':'#e5b96f'));
+for(let{x,y,id,divider}of ground)if(!vox.has(k(x,y,1)))face(x,y,0,'T',divider?'#fff0ce':!editing&&chosen.has(id)?'#efad43':'#e5b96f');
+let blocks=[...vox].map(([id,col])=>[...id.split(',').map(Number),col]).sort((a,b)=>(a[0]+a[1]+a[2])-(b[0]+b[1]+b[2]));for(let[x,y,z,col]of blocks){if(!vox.has(k(x+1,y,z)))face(x,y,z,'X',col);if(!vox.has(k(x,y+1,z)))face(x,y,z,'Y',col);if(!vox.has(k(x,y,z+1)))face(x,y,z,'T',col)}
+if(stroke&&regionMode()){let a=stroke.start,b=stroke.last;g.strokeStyle='#fff8d9';g.lineWidth=1.5;g.setLineDash([5,4]);g.strokeRect(a[0],a[1],b[0]-a[0],b[1]-a[1]);g.setLineDash([])}
+$('#enter').disabled=!chosen.size;$('#fill').disabled=!selected.size;$('#info').textContent=editing?`${selected.size} 个选中面 · 固定轴测视角 · 双指缩放和平移`:`${chosen.size} 个选中地块 · 1 像素块公共分隔带`}
+function hit(q){for(let i=faces.length-1;i>=0;i--)if(inside(q,faces[i].a))return faces[i]}
+function snap(){history.push([new Map(vox),new Map(colors),new Set(selected)]);if(history.length>30)history.shift()}
+function bind(a,fn){let bs=[...r.querySelectorAll('[data-'+a+']')];bs.forEach(b=>b.onclick=()=>{bs.forEach(t=>t.classList.toggle('on',t===b));fn(b.dataset[a]);draw()})}
+bind('mode',v=>mode=v);bind('method',v=>method=v);bind('paint',v=>paint=v);bind('brush',v=>brush=+v);bind('tool',v=>{tool=v;$('#selui').style.display=v==='select'?'block':'none';$('#paintui').style.display=v==='paint'?'block':'none'});
+$('#clear').onclick=()=>{chosen.clear();draw()};$('#reset').onclick=()=>{selected.clear();draw()};$('#light').oninput=draw;
+let mapCamera=null;
+$('#enter').onclick=()=>{if(!chosen.size)return;mapCamera={zoom,ox,oy};editing=true;selected.clear();let a=ground.filter(t=>chosen.has(t.id)),x=a.reduce((s,t)=>s+t.x/a.length,0),y=a.reduce((s,t)=>s+t.y/a.length,0);zoom=3;ox=400-335-(x-y)*6*zoom;oy=280-75-(x+y)*3*zoom;$('#mapui').style.display='none';$('#editui').style.display='block';$('#label').textContent='区块编辑器';history=[];draw()};
+function back(save){if(save){savedV=new Map(vox);savedC=new Map(colors)}else{vox=new Map(savedV);colors=new Map(savedC)}editing=false;selected.clear();zoom=mapCamera.zoom;ox=mapCamera.ox;oy=mapCamera.oy;$('#mapui').style.display='block';$('#editui').style.display='none';$('#label').textContent='共创地图';draw()}
+$('#back').onclick=()=>back(false);$('#save').onclick=()=>back(true);$('#undo').onclick=()=>{if(history.length)[vox,colors,selected]=history.pop();draw()};
+$('#fill').onclick=()=>{snap();for(let id of selected)colors.set(id,$('#color').value);draw()};
+$('#pull').onclick=()=>{snap();let next=new Set();for(let id of selected){let f=index.get(id);if(!f)continue;let[d,e,h]=norm[f.n],x=f.x+d,y=f.y+e,z=f.z+h;if(z<1||z>40||!allowed(x,y))continue;vox.set(k(x,y,z),colors.get(id)||vox.get(k(f.x,f.y,f.z))||'#e5b96f');next.add(fid(x,y,z,f.n))}selected=next;draw()};
+$('#push').onclick=()=>{snap();for(let id of selected){let f=index.get(id);if(f&&f.z>0)vox.delete(k(f.x,f.y,f.z))}selected.clear();draw()};
+function regionMode(){return tool==='select'&&method==='rect'||tool==='paint'&&paint==='rect'}
+function apply(f){if(!f||!allowed(f.x,f.y)||f.n!==lock)return;let size=tool==='select'?1:brush;for(let a=0;a<size;a++)for(let b=0;b<size;b++){let id=fid(f.x+(f.n==='X'?0:a),f.y+(f.n==='T'?b:f.n==='X'?a:0),f.z+(f.n==='T'?0:b),f.n),t=index.get(id);if(!t||!allowed(t.x,t.y))continue;if(tool==='select')selected.add(id);else if(!selected.size||selected.has(id)){if(tool==='paint')colors.set(id,$('#color').value);else colors.delete(id)}}}
+function entire(f){let q=[f],seen=new Set([f.id]),dirs=f.n==='T'?[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0]]:f.n==='X'?[[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]:[[1,0,0],[-1,0,0],[0,0,1],[0,0,-1]];for(let i=0;i<q.length;i++){let t=q[i];selected.add(t.id);for(let[a,b,c]of dirs){let id=fid(t.x+a,t.y+b,t.z+c,t.n),u=index.get(id);if(u&&allowed(u.x,u.y)&&!seen.has(id)){seen.add(id);q.push(u)}}}}
+function region(){let a=stroke.start,b=stroke.last;preview.clear();if(tool==='select')selected.clear();for(let f of faces){if(f.n!==lock||!allowed(f.x,f.y))continue;let q=f.a.reduce((s,t)=>[s[0]+t[0]/4,s[1]+t[1]/4],[0,0]);if(q[0]>=Math.min(a[0],b[0])-2&&q[0]<=Math.max(a[0],b[0])+2&&q[1]>=Math.min(a[1],b[1])-2&&q[1]<=Math.max(a[1],b[1])+2){if(tool==='select')selected.add(f.id);else preview.add(f.id)}}}
+let pointers=new Map(),gesture=null,blocked=false,start=null;
+function pt(e){let a=c.getBoundingClientRect();return[(e.clientX-a.left)*800/a.width,(e.clientY-a.top)*560/a.height]}
+function met(){let[a,b]=[...pointers.values()];return[(a[0]+b[0])/2,(a[1]+b[1])/2,Math.max(1,Math.hypot(a[0]-b[0],a[1]-b[1]))]}
+c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);let q=pt(e);pointers.set(e.pointerId,q);if(pointers.size===2){if(stroke){colors=stroke.oldC;selected=stroke.oldS;if(stroke.saved)history.pop()}stroke=null;preview.clear();blocked=true;gesture={a:met(),zoom,ox,oy};draw();return}if(blocked)return;start=q;if(!editing)return;let f=hit(q);if(!f||!allowed(f.x,f.y))return;lock=f.n;stroke={start:q,last:q,oldC:new Map(colors),oldS:new Set(selected),saved:false};if(tool!=='select'){snap();stroke.saved=true}if(tool==='select'||tool==='paint'&&paint==='rect')selected.clear();if(regionMode()){if(tool==='paint')preview.add(f.id);else selected.add(f.id)}else if(tool==='select'&&method==='face')entire(f);else apply(f);draw()};
+c.onpointermove=e=>{if(!pointers.has(e.pointerId))return;let q=pt(e);pointers.set(e.pointerId,q);if(pointers.size===2&&gesture){let a=met();zoom=Math.max(.5,Math.min(14,gesture.zoom*a[2]/gesture.a[2]));let f=zoom/gesture.zoom;ox=a[0]+(335+gesture.ox-gesture.a[0])*f-335;oy=a[1]+(75+gesture.oy-gesture.a[1])*f-75;draw();return}if(!editing||blocked||!stroke)return;if(regionMode()){stroke.last=q;region()}else if(method!=='face'||tool!=='select'){let a=stroke.last,n=Math.max(1,Math.ceil(Math.hypot(q[0]-a[0],q[1]-a[1])/3));for(let i=1;i<=n;i++)apply(hit([a[0]+(q[0]-a[0])*i/n,a[1]+(q[1]-a[1])*i/n]));stroke.last=q}draw()};
+function end(e){if(!blocked&&e.type!=='pointercancel'){if(!editing&&start&&Math.hypot(pt(e)[0]-start[0],pt(e)[1]-start[1])<10){let f=hit(pt(e));if(f){let id=parcel(f.x,f.y);if(id){if(mode==='single')chosen=new Set([id]);else if(mode==='add')chosen.add(id);else chosen.delete(id)}}}if(stroke&&tool==='paint'&&paint==='rect')for(let id of preview)colors.set(id,$('#color').value)}else if(stroke){colors=stroke.oldC;selected=stroke.oldS;if(stroke.saved)history.pop()}preview.clear();stroke=null;start=null;lock=null;pointers.delete(e.pointerId);gesture=null;if(!pointers.size)blocked=false;draw()}c.onpointerup=end;c.onpointercancel=end;
+for(let col of ['#76a88b','#55a9c3','#c47753','#e9d7b4','#606b70','#b29ac9']){let b=document.createElement('button');b.style.cssText=`background:${col};width:28px;height:28px;padding:0`;b.onclick=()=>{$('#color').value=col};$('#palette').append(b)}
+draw()
+})();
+</script>
+
+</body>
+</html>
