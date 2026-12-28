@@ -131,7 +131,24 @@ $('#saveLocal').onclick=()=>{const ok=storeLocal();alert(ok?'作品已保存到�
 $('#loadLocal').onclick=loadLocal;
 $('#fill').onclick=()=>{snap();for(let id of selected)paintFace(id,$('#color').value);draw()};
 $('#pull').onclick=()=>{snap();let next=new Set(),step=Math.max(1,Math.min(16,+$('#pullStep').value||1));for(let id of selected){let f=index.get(id);if(!f||!editableFace(f))continue;let[d,e,h]=norm[f.n],col=colors.get(id)||vox.get(k(f.x,f.y,f.z))||'#f4d58b',last=id;for(let i=1;i<=step;i++){let x=f.x+d*i,y=f.y+e*i,z=f.z+h*i;if(z<1||z>MAX_Z||!allowed(x,y)||vox.has(k(x,y,z)))break;placeBlock(x,y,z,col,objectOf.get(k(f.x,f.y,f.z)));last=fid(x,y,z,f.n)}next.add(last)}selected=next;draw()};
-$('#push').onclick=()=>{snap();for(let id of selected){let f=index.get(id);if(f&&f.z>0)removeBlock(f.x,f.y,f.z)}selected.clear();draw()};
+$('#push').onclick=()=>{
+ const facesToPush=[...selected].map(id=>index.get(id)).filter(f=>f&&editableFace(f)&&norm[f.n]);
+ const remove=facesToPush.filter(f=>f.z>0&&vox.has(k(f.x,f.y,f.z)));
+ if(!remove.length){draw();return}
+ snap();for(let f of remove)removeBlock(f.x,f.y,f.z);
+ const next=new Set();
+ for(let f of facesToPush){
+  if(f.z===0){next.add(f.id);continue}
+  if(vox.has(k(f.x,f.y,f.z))){next.add(f.id);continue}
+  const [dx,dy,dz]=norm[f.n],x=f.x-dx,y=f.y-dy,z=f.z-dz;
+  if(!allowed(x,y)||z<0)continue;
+  if(z===0&&f.n==='T'&&isolateId===null)next.add(fid(x,y,z,'T'));
+  else if(z>0&&visibleBlock(x,y,z)&&editableVoxel(k(x,y,z)))next.add(fid(x,y,z,f.n));
+ }
+ selected=next;draw();
+ const visible=new Set([...selected].filter(id=>index.has(id)));
+ if(visible.size!==selected.size){selected=visible;draw()}
+};
 function setFloatLayer(value){const layer=Math.max(1,Math.min(MAX_Z,Math.round(+value)||1));if(tool==='float'&&editing)oy+=(layer-floatLayer)*9*zoom;floatLayer=layer;$('#floatHeight').max=String(Math.min(MAX_Z,Math.max(+$('#floatHeight').max||40,layer+Math.min(40,Math.floor(layer/40)*40))));$('#floatHeight').value=String(layer);$('#floatDirect').value=String(layer);$('#floatLevel').textContent=`第 ${layer} 层`;$('#floatDown').disabled=layer===1;$('#floatUp').disabled=layer===MAX_Z;draw()}
 $('#floatHeight').oninput=()=>setFloatLayer($('#floatHeight').value);$('#floatDirect').onchange=()=>setFloatLayer($('#floatDirect').value);$('#floatDown').onclick=()=>setFloatLayer(floatLayer-1);$('#floatUp').onclick=()=>setFloatLayer(floatLayer+1);
 function drawFloatGuideCell(x,y,z){const a=[p(x,y,z),p(x+1,y,z),p(x+1,y+1,z),p(x,y+1,z)];poly(a,'rgba(255,224,194,.13)','rgba(166,53,43,.58)',Math.min(1,.55*zoom))}
